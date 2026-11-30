@@ -597,20 +597,8 @@ find_hidden_sets_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=tr
 	return ok
 }
 
-// TODO: finish
-find_hidden_strikes :: proc(progress_ptr:^bool, dbg_log:=true) -> (ok:=true) {
-	//row_ok := find_hidden_strike_in_rows(progress_ptr, dbg_log)
-	//col_ok := find_hidden_strike_in_cols(progress_ptr, dbg_log)
-	col_ok := find_hidden_strike_in_boxes(progress_ptr, dbg_log)
-	//ok = box_ok || col_ok || row_ok
-	return ok
-}
-
 
 find_hidden_strike_in_boxes :: proc(progress_ptr:^bool, dbg_log:=true) -> (ok:=true) {
-	//row_ok := find_hidden_strike_in_rows(progress_ptr)
-	//col_ok := find_hidden_strike_in_cols(progress_ptr)
-	//ok = box_ok || col_ok || row_ok
 	for box_row in 0..<SQ_SIZE {
 		for box_col in 0..<SQ_SIZE {
 			//if dbg_log { fmt.println("box: ", box_row, box_col) }
@@ -790,12 +778,11 @@ find_hidden_strike_in_cols :: proc(
 	return ok
 }
 
-// TODO: finish
 find_pot_pair_blocks :: proc(progress_ptr:^bool) -> (ok:=true) {
-	//box_ok := find_pot_pair_blocks_in_boxes(progress_ptr)
-	//row_ok := find_pot_pair_blocks_in_rows(progress_ptr)
+	//box_ok := find_pot_pair_blocks_in_boxes(progress_ptr) // not valid?
+	row_ok := find_pot_pair_blocks_in_rows(progress_ptr)
 	col_ok := find_pot_pair_blocks_in_cols(progress_ptr)
-	//ok = box_ok || col_ok || row_ok
+	ok = col_ok || row_ok // || box_ok
 	return ok
 }
 
@@ -884,6 +871,109 @@ find_pot_pair_blocks_in_cols :: proc(progress_made:^bool, dbg_log:=false) -> (ok
 												num_del, ok = del_potential_vals(row_x1, col_y1, my_runes)
 												if num_del > 0 {
 													//fmt.println("removed val", missing_rune, "from board_pot[", row_x1, "][", col_y1, "]:", tmp_copy)
+													progress_made^ = true
+												}
+											}
+										}
+									}
+									
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if dbg_log { fmt.println() }
+	}
+	return ok
+}
+
+
+find_pot_pair_blocks_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
+	/*
+	Find cases where a value is missing from a whole box_col
+	If the potential value only fits in the same two cols for two of the box_cols
+	Then remove the potential value from the cols of the remaining box
+	+ - - - +    + - - - +
+	| x x x |    | x x . |
+	+ - - - +    + - - - +
+	| x x x | -> | x x . |
+	+ - - - +    + - - - +
+	| . . x |    | . . x |
+	+ - - - +    + - - - +
+	*/
+	for box_row in 0..<SQ_SIZE {
+		if dbg_log { fmt.println("box_row: ", box_row) }
+		val_seen: [BOARD_SIZE]bool
+		missing_runes : [dynamic]rune
+		for sub_row in 0..<SQ_SIZE {
+			row_x1 := box_row*SQ_SIZE + sub_row
+			//if dbg_log { fmt.println("row_x1: ", row_x1) }
+			// For each row, go through each col, report values that have been seen
+			for col_y1 in 0..<BOARD_SIZE {
+				if board[row_x1][col_y1] != '.' {
+					//if dbg_log { fmt.println("val_seen: ", val_seen) }
+					val_seen[int(board[row_x1][col_y1]-'1')] = true
+				}
+			}
+		}
+		for i in 0..<len(val_seen) {
+			if !val_seen[i] {
+				//if dbg_log { fmt.println("index: ", index) }
+				append(&missing_runes, rune('0'+i+1))
+			}
+		}
+		if dbg_log { fmt.println("missing_runes from box_row" , box_row, ":", missing_runes) }
+		for missing_rune in missing_runes {
+			// Determine which columns the missing runes could be in for each box
+			val_in_box_row: [SQ_SIZE][SQ_SIZE]bool
+			for sub_row in 0..<SQ_SIZE {
+				row_x1 := box_row*SQ_SIZE + sub_row
+				//if dbg_log { fmt.println("row_x1: ", row_x1) }
+				// For each row, go through each column
+				for box_col in 0..<SQ_SIZE {
+					for sub_col in 0..<SQ_SIZE {
+						col_y1 := box_col*SQ_SIZE + sub_col
+
+						_, in_pot := slice.linear_search(board_pot[row_x1][col_y1][:], missing_rune)
+						if in_pot {
+							val_in_box_row[box_col][sub_row] = true
+						}
+					}
+				}
+			}
+			if dbg_log { fmt.println("val_in_box_row for ", missing_rune, ": ", val_in_box_row) }
+			for y1 in 0..<SQ_SIZE-1  {
+				count := 0
+				for x1 in 0..<SQ_SIZE  {
+					if val_in_box_row[y1][x1] {
+						count+=1
+					}
+				}
+				// Search for cases where the missing rune is possible in two of the rows
+				if count == 2 {
+					for y2 in y1+1..<SQ_SIZE {
+						if val_in_box_row[y1] ==  val_in_box_row[y2]{
+							if dbg_log { fmt.println("box_row", box_row, "has missing_rune", missing_rune,  "has val_in_box pair: ", val_in_box_row[y1]) }
+							if dbg_log { fmt.println("box cols of pair found in boxes: ", y1, "and", y2) }
+							for y3 in 0..<SQ_SIZE {
+								if y3 != y1 && y3 != y2 {
+									//odd man out
+									num_del := 0
+									if dbg_log { fmt.println("col row", y3, "can have pot values removed") }
+									for y4 in 0..<SQ_SIZE {
+										col_y1 := y3*SQ_SIZE + y4
+										for sub_row in 0..<len(val_in_box_row[y1]) {
+											row_x1 := box_row*SQ_SIZE + sub_row
+											if val_in_box_row[y1][sub_row] {
+												tmp_copy := board_pot[row_x1][col_y1][:]
+												// delete the any values from the set from this cell
+												my_runes: [dynamic]rune
+												append(&my_runes, missing_rune)
+												num_del, ok = del_potential_vals(row_x1, col_y1, my_runes)
+												if num_del > 0 {
+													if dbg_log { fmt.println("removed val", missing_rune, "from board_pot[", row_x1, "][", col_y1, "]:", tmp_copy) }
 													progress_made^ = true
 												}
 											}
@@ -1421,11 +1511,12 @@ solve_board :: proc(dbg_log:=false) -> (solved:=false) {
 		if dbg_log { fmt.println("^ find_hidden_pairs - progress_made:", progress_made) }
 		ok = find_hidden_sets(&progress_made)
 		if dbg_log { fmt.println("^ find_hidden_sets - progress_made:", progress_made) }
-		// TODO: Finish
-		//ok = find_pot_pair_blocks(&progress_made)
-		//if dbg_log { fmt.println("^ find_pot_pair_blocks - progress_made:", progress_made) }
-		ok = find_hidden_strikes(&progress_made)
-		if dbg_log { fmt.println("^ find_hidden_strikes - progress_made:", progress_made) }
+		ok = find_pot_pair_blocks(&progress_made)
+		if dbg_log { fmt.println("^ find_pot_pair_blocks - progress_made:", progress_made) }
+		ok = find_hidden_strike_in_boxes(&progress_made)
+		if dbg_log { fmt.println("^ find_hidden_strike_in_boxes - progress_made:", progress_made) }
+		//ok = find_xyz_wing(&progress_made)
+		//if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
 		//print_sudoku_board()
 		//print_sudoku_board_pot()//true)
 		
@@ -1470,7 +1561,7 @@ solve_txt :: proc(txt_file:string) {
 			num_failed += 1
 		}
 	}
-	//fmt.println(solved_board)
+	fmt.println(solved_board)
 	fmt.println("Solved", (num_boards-num_failed), "out of", num_boards)
 }
 
