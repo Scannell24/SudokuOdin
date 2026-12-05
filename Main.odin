@@ -993,6 +993,8 @@ find_pot_pair_blocks_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok
 }
 
 
+
+
 find_xyz_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
 	/*
 	https://www.sudokuwiki.org/XYZ_wing
@@ -1032,27 +1034,49 @@ get_mask :: proc(pivot_runes:[dynamic]rune, subset_runes:[dynamic]rune) -> (orde
 
 find_adjacent_subsets :: proc(pivot:Position, progress_made:^bool, dbg_log:=true) -> (ok:=true) {
 	pivot_runes := board_pot[pivot.x][pivot.y]
-	if dbg_log {
-		fmt.println("pivot:", pivot)
-		fmt.println("pivot_runes:", pivot_runes)
-	}
+	//if dbg_log {
+	//	fmt.println("pivot:", pivot)
+	//	fmt.println("pivot_runes:", pivot_runes)
+	//}
 	//box_ok := find_subsets_in_box(pivot, dbg_log)
-	col_subset_indices, row_ok := find_subsets_in_row(pivot, dbg_log)
-	row_subset_indices, col_ok := find_subsets_in_col(pivot, dbg_log)
+	col_subset_indices, row_ok := find_subsets_in_row(pivot)//, dbg_log)
+	row_subset_indices, col_ok := find_subsets_in_col(pivot)//, dbg_log)
 	//investigate_adjacent_subsets(pivot, dbg_log) // needed? expanding below instead
+	// If there are cell subsets in the neigbooring row and column
 	if len(col_subset_indices) > 0 && len(row_subset_indices) > 0 {
 		//fmt.println("col_subset_indices", col_subset_indices)
 		for col_subset_index in col_subset_indices {
+			pivot_box_col := pivot.y / 3
+			subset_box_col := col_subset_index / 3
+			col_in_pivot_box := subset_box_col == pivot_box_col
 			ordered_row_mask: [SQ_SIZE]bool
 			//fmt.println("board_pot[pivot.x][col_subset_index]", board_pot[pivot.x][col_subset_index])
-			ordered_col_mask, _ := get_mask(pivot_runes, board_pot[pivot.x][col_subset_index])
+			col_subset_pot_runes := board_pot[pivot.x][col_subset_index]
+			ordered_col_mask, _ := get_mask(pivot_runes, col_subset_pot_runes)
 			//if dbg_log { fmt.println("ordered_col_mask[", col_subset_index ,"]:", ordered_col_mask) }
 			for row_subset_index in row_subset_indices {
-				ordered_row_mask, _ := get_mask(pivot_runes, board_pot[row_subset_index][pivot.y])
+				pivot_box_row := pivot.x / 3
+				subset_box_row := row_subset_index / 3
+				row_in_pivot_box := subset_box_row == pivot_box_row
+				if row_in_pivot_box && col_in_pivot_box
+				{ continue }
+				row_subset_pot_runes := board_pot[row_subset_index][pivot.y]
+				if slice.equal(row_subset_pot_runes[:], col_subset_pot_runes[:])
+				{ continue }
+				ordered_row_mask, _ := get_mask(pivot_runes, row_subset_pot_runes)
 				//if dbg_log { fmt.println("ordered_row_mask[", row_subset_index ,"]:", ordered_row_mask) }
 				for i in 0..<SQ_SIZE {
 					if ordered_row_mask[i] && ordered_col_mask[i] {
 						if dbg_log {
+							//fmt.println("board_pot pot_vals", board_pot)
+							fmt.println("pivot:", pivot)
+							fmt.println("pivot_runes:", pivot_runes)
+							fmt.println("col_in_pivot_box", col_in_pivot_box)
+							fmt.println("row_in_pivot_box", row_in_pivot_box)
+							fmt.println("col_subset_pot_runes", col_subset_pot_runes)
+							fmt.println("row_subset_pot_runes", row_subset_pot_runes)
+							fmt.println("ordered_col_mask[", col_subset_index ,"]:", ordered_col_mask)
+							fmt.println("ordered_row_mask[", row_subset_index ,"]:", ordered_row_mask)
 							fmt.print("Remove rune", pivot_runes[i], "from ")
 							fmt.print("row", pivot.y, "and ")
 							fmt.println("col", pivot.x)
@@ -1061,29 +1085,34 @@ find_adjacent_subsets :: proc(pivot:Position, progress_made:^bool, dbg_log:=true
 						append(&del_runes, pivot_runes[i])
 						num_del := 0
 						// Go through each row again
-						for row_x in 0..<BOARD_SIZE {
-							// If this is not the pivot or subset's col
-							if row_x != row_subset_index && row_x != pivot.x  {
-								// delete the any values from the set from this cell
-								tmp_copy := board_pot[row_x][pivot.y][:]
-								num_del, ok = del_potential_vals(row_x, pivot.y, del_runes)
-								if num_del > 0 {
-									fmt.println("board_pot[row_x][pivot.y]:", tmp_copy)
-									progress_made^ = true
+						if row_in_pivot_box {
+							for i in 0..<SQ_SIZE {
+								row_x := subset_box_col * SQ_SIZE + i
+								// If this is not the pivot or subset's col
+								if row_x != row_subset_index && row_x != pivot.x  {
+									// delete the any values from the set from this cell
+									tmp_copy := board_pot[row_x][pivot.y][:]
+									num_del, ok = del_potential_vals(row_x, pivot.y, del_runes)
+									if num_del > 0 {
+										fmt.println("board_pot[row_x][pivot.y]:", tmp_copy)
+										progress_made^ = true
+									}
 								}
 							}
 						}
-						num_del = 0
-						// Go through each col again
-						for col_y in 0..<BOARD_SIZE {
-							// If this is not the pivot or subset's col
-							if col_y != col_subset_index && col_y != pivot.y  {
-								// delete the any values from the set from this cell
-								tmp_copy := board_pot[pivot.x][col_y][:]
-								num_del, ok = del_potential_vals(pivot.x, col_y, del_runes)
-								if num_del > 0 {
-									fmt.println("board_pot[pivot.x][col_y]:", tmp_copy)
-									progress_made^ = true
+						if col_in_pivot_box {
+							// Go through each col again
+							for i in 0..<SQ_SIZE {
+								col_y := subset_box_col * SQ_SIZE + i
+								// If this is not the pivot or subset's col
+								if col_y != col_subset_index && col_y != pivot.y  {
+									// delete the any values from the set from this cell
+									tmp_copy := board_pot[pivot.x][col_y][:]
+									num_del, ok = del_potential_vals(pivot.x, col_y, del_runes)
+									if num_del > 0 {
+										fmt.println("board_pot[pivot.x][col_y]:", tmp_copy)
+										progress_made^ = true
+									}
 								}
 							}
 						}
@@ -1093,7 +1122,7 @@ find_adjacent_subsets :: proc(pivot:Position, progress_made:^bool, dbg_log:=true
 		}
 	}
 	//ok = box_ok || col_ok || row_ok
-	if dbg_log { fmt.println() }
+	//if dbg_log { fmt.println() }
 	return ok
 }
 
@@ -1149,9 +1178,12 @@ check_for_loners :: proc(progress_ptr:^bool, dbg_log:=false) -> (ok:=true) {
 	/*
 	Find cases where a potential value forms a strike line in a box_col
 	*/
-	box_ok := check_for_loners_in_boxes(progress_ptr)
-	col_ok := check_for_loners_in_columns(progress_ptr)
-	row_ok := check_for_loners_in_rows(progress_ptr)
+	box_ok := check_for_loners_in_boxes(progress_ptr, dbg_log)
+	//print_sudoku_board_pot()
+	col_ok := check_for_loners_in_columns(progress_ptr, dbg_log)
+	//print_sudoku_board_pot()
+	row_ok := check_for_loners_in_rows(progress_ptr, dbg_log)
+	//print_sudoku_board_pot()
 	ok = box_ok || col_ok || row_ok
 	return ok
 }
@@ -1431,7 +1463,7 @@ clean_up_stragglers :: proc(progress_ptr:^bool, dbg_log:=false) -> (ok:=true) {
 		for y in 0..<BOARD_SIZE {
 			if board[x][y] == '.' {
 				if len(board_pot[x][y]) == 1 {
-					// fmt.println("position: {", x, ",", y, "} =", board_pot[x][y][0])
+					fmt.println("position: {", x, ",", y, "} =", board_pot[x][y][0])
 					board[x][y] = board_pot[x][y][0]
 					stragglers_found = true
 					progress_ptr^ = true
@@ -1493,7 +1525,7 @@ is_solved :: proc() -> (solved: bool) {
 }
 
 
-solve_board :: proc(dbg_log:=false) -> (solved:=false) {
+solve_board :: proc(dbg_log:=true) -> (solved:=false) {
 	ok : bool
 	print_sudoku_board()
 	//print_sudoku_board_pot()
@@ -1505,6 +1537,7 @@ solve_board :: proc(dbg_log:=false) -> (solved:=false) {
 	for {
 		//TODO - create algorithmic complexity rating O(n) vs O(n^2) to determine when to execute
 		//Go through all of our algorithms, trying to fill in cells
+		//print_sudoku_board_pot()//true)
 		ok = check_for_loners(&progress_made)
 		if dbg_log { fmt.println("^ check_for_loners - progress_made:", progress_made) }
 		ok = find_hidden_pairs(&progress_made)
@@ -1515,10 +1548,11 @@ solve_board :: proc(dbg_log:=false) -> (solved:=false) {
 		if dbg_log { fmt.println("^ find_pot_pair_blocks - progress_made:", progress_made) }
 		ok = find_hidden_strike_in_boxes(&progress_made)
 		if dbg_log { fmt.println("^ find_hidden_strike_in_boxes - progress_made:", progress_made) }
-		//ok = find_xyz_wing(&progress_made)
-		//if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
-		//print_sudoku_board()
-		//print_sudoku_board_pot()//true)
+		print_sudoku_board_pot()//true)
+		ok = find_xyz_wing(&progress_made)
+		if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
+		print_sudoku_board()
+		print_sudoku_board_pot()//true)
 		
 		//update_board_pot()
 		clean_up_stragglers(&progress_made)
@@ -1531,8 +1565,8 @@ solve_board :: proc(dbg_log:=false) -> (solved:=false) {
 		progress_made = false
 	}
 	
-	print_sudoku_board_pot()
-	find_xyz_wing(&progress_made)
+	//print_sudoku_board_pot()
+	//find_xyz_wing(&progress_made)
 	solved = is_solved()
 	print_sudoku_board()
 	if !solved { print_sudoku_board_pot() }
@@ -1560,8 +1594,9 @@ solve_txt :: proc(txt_file:string) {
 			//return
 			num_failed += 1
 		}
+		//break
 	}
-	fmt.println(solved_board)
+	//fmt.println(solved_board)
 	fmt.println("Solved", (num_boards-num_failed), "out of", num_boards)
 }
 
