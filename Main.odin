@@ -993,6 +993,123 @@ find_pot_pair_blocks_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok
 }
 
 
+// True when two distinct cells share a row, column, or box.
+yw_sees :: proc(a, b: Position) -> bool {
+    if a.x == b.x && a.y == b.y {
+        return false
+    }
+
+    return a.x == b.x ||
+           a.y == b.y ||
+           (a.x / SQ_SIZE == b.x / SQ_SIZE &&
+            a.y / SQ_SIZE == b.y / SQ_SIZE)
+}
+
+
+yw_is_pair :: proc(candidates: []rune, a, b: rune) -> bool {
+    return len(candidates) == 2 &&
+           ((candidates[0] == a && candidates[1] == b) ||
+            (candidates[0] == b && candidates[1] == a))
+}
+
+// Applies the first Y-wing that removes candidates.
+// Returns true if board_pot changed.
+find_y_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
+    for py in 0..<BOARD_SIZE {
+        for px in 0..<BOARD_SIZE {
+            pivot := Position{x = px, y = py}
+            pivot_pot := board_pot[py][px][:]
+
+            if len(pivot_pot) != 2 {
+                continue
+            }
+
+            a := pivot_pot[0]
+            b := pivot_pot[1]
+
+            for w1y in 0..<BOARD_SIZE {
+                for w1x in 0..<BOARD_SIZE {
+                    wing1 := Position{x = w1x, y = w1y}
+
+                    if !yw_sees(pivot, wing1) {
+                        continue
+                    }
+
+                    pot1 := board_pot[w1y][w1x][:]
+                    if len(pot1) != 2 {
+                        continue
+                    }
+
+                    // Wing 1 must be {A, C}, with C distinct from A/B.
+                    c: rune
+                    if pot1[0] == a {
+                        c = pot1[1]
+                    } else if pot1[1] == a {
+                        c = pot1[0]
+                    } else {
+                        continue
+                    }
+
+                    if c == a || c == b {
+                        continue
+                    }
+
+                    for w2y in 0..<BOARD_SIZE {
+                        for w2x in 0..<BOARD_SIZE {
+                            wing2 := Position{x = w2x, y = w2y}
+
+                            if wing2.x == wing1.x &&
+                               wing2.y == wing1.y {
+                                continue
+                            }
+
+                            if !yw_sees(pivot, wing2) {
+                                continue
+                            }
+
+                            // Wing 2 must be {B, C}.
+                            if !yw_is_pair(board_pot[w2y][w2x][:], b, c) {
+                                continue
+                            }
+
+                            for ty in 0..<BOARD_SIZE {
+                                for tx in 0..<BOARD_SIZE {
+                                    target := Position{x = tx, y = ty}
+
+                                    if target.x == pivot.x &&
+                                       target.y == pivot.y {
+                                        continue
+                                    }
+
+                                    // yw_sees excludes each wing itself.
+                                    if !yw_sees(target, wing1) ||
+                                       !yw_sees(target, wing2) {
+                                        continue
+                                    }
+
+                                    // Mutate the actual dynamic array so
+                                    // its updated length is retained.
+                                    candidates := &board_pot[ty][tx]
+
+                                    for value, i in candidates^ {
+                                        if value == c {
+                                            ordered_remove(candidates, i)
+											//if dbg_log { fmt.println("potential_pivot: ", x, ",", y) }
+											fmt.println("Y-wing succes!")
+                                			progress_made^ = true
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+	return ok
+}
 
 
 find_xyz_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
@@ -1551,6 +1668,8 @@ solve_board :: proc(dbg_log:=true) -> (solved:=false) {
 		print_sudoku_board_pot()//true)
 		ok = find_xyz_wing(&progress_made)
 		if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
+		ok = find_y_wing(&progress_made)
+		if dbg_log { fmt.println("^ find_y_wing - progress_made:", progress_made) }
 		print_sudoku_board()
 		print_sudoku_board_pot()//true)
 		
