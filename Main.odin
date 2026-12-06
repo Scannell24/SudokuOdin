@@ -598,7 +598,7 @@ find_hidden_sets_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=tr
 }
 
 
-find_hidden_strike_in_boxes :: proc(progress_ptr:^bool, dbg_log:=true) -> (ok:=true) {
+find_hidden_strike_in_boxes :: proc(progress_ptr:^bool, dbg_log:=false) -> (ok:=true) {
 	for box_row in 0..<SQ_SIZE {
 		for box_col in 0..<SQ_SIZE {
 			//if dbg_log { fmt.println("box: ", box_row, box_col) }
@@ -1012,101 +1012,145 @@ yw_is_pair :: proc(candidates: []rune, a, b: rune) -> bool {
             (candidates[0] == b && candidates[1] == a))
 }
 
-// Applies the first Y-wing that removes candidates.
-// Returns true if board_pot changed.
-find_y_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
-    for py in 0..<BOARD_SIZE {
-        for px in 0..<BOARD_SIZE {
-            pivot := Position{x = px, y = py}
-            pivot_pot := board_pot[py][px][:]
 
-            if len(pivot_pot) != 2 {
-                continue
-            }
+find_y_wing :: proc(progress_made:^bool, dbg_log:=true) -> (ok:=true) {
+	// go through all cells in the board
 
-            a := pivot_pot[0]
-            b := pivot_pot[1]
+	potential_pivots : [dynamic]Position
+	for x in 0..<BOARD_SIZE {
+		for y in 0..<BOARD_SIZE {
+			if board[x][y] == '.' && len(board_pot[x][y]) == 2 {
+				//if dbg_log { fmt.println("potential_pivot: ", x, ",", y) }
+				append(&potential_pivots, Position{x, y})
+			}
+		}
+	}
 
-            for w1y in 0..<BOARD_SIZE {
-                for w1x in 0..<BOARD_SIZE {
-                    wing1 := Position{x = w1x, y = w1y}
+	local_progress := false
+	for pivot in potential_pivots {
+		//set the current cell as the pivot
+		pivot_pot := board_pot[pivot.x][pivot.y][:]
+		// if local progress has been made, reassess if the pivot has two potential values
+		if local_progress && len(pivot_pot) != 2 {
+			continue
+		}
+		//fmt.println("pivot:", pivot, "pivot_pot", pivot_pot)
+		a := pivot_pot[0]
+		b := pivot_pot[1]
 
-                    if !yw_sees(pivot, wing1) {
-                        continue
-                    }
+		// go through through the board to try and find possible wings for the pivot
+		for w1x in 0..<BOARD_SIZE {
+			for w1y in 0..<BOARD_SIZE {
+				if board[w1x][w1y] != '.' {
+					continue
+				}
+				wing1 := Position{x = w1x, y = w1y}
 
-                    pot1 := board_pot[w1y][w1x][:]
-                    if len(pot1) != 2 {
-                        continue
-                    }
+				// does wing1 have two potential values
+				wing1_pot := board_pot[w1x][w1y][:]
+				if len(wing1_pot) != 2 {
+					continue
+				}
 
-                    // Wing 1 must be {A, C}, with C distinct from A/B.
-                    c: rune
-                    if pot1[0] == a {
-                        c = pot1[1]
-                    } else if pot1[1] == a {
-                        c = pot1[0]
-                    } else {
-                        continue
-                    }
+				// does wing1 share a row, column, or box with pivot?
+				if !yw_sees(pivot, wing1) {
+					continue
+				}
 
-                    if c == a || c == b {
-                        continue
-                    }
+				// Wing 1 must be {A, C}, with C distinct from A/B.
+				c: rune
+				if wing1_pot[0] == a {
+					c = wing1_pot[1]
+				} else if wing1_pot[1] == a {
+					c = wing1_pot[0]
+				} else {
+					continue
+				}
 
-                    for w2y in 0..<BOARD_SIZE {
-                        for w2x in 0..<BOARD_SIZE {
-                            wing2 := Position{x = w2x, y = w2y}
+				if c == b {
+					continue
+				}
 
-                            if wing2.x == wing1.x &&
-                               wing2.y == wing1.y {
-                                continue
-                            }
+				for w2x in 0..<BOARD_SIZE {
+					for w2y in 0..<BOARD_SIZE {
+						if board[w2x][w2y] != '.' {
+							continue
+						}
+						wing2 := Position{x = w2x, y = w2y}
 
-                            if !yw_sees(pivot, wing2) {
-                                continue
-                            }
+						if wing2.x == wing1.x &&
+							wing2.y == wing1.y {
+							continue
+						}
 
-                            // Wing 2 must be {B, C}.
-                            if !yw_is_pair(board_pot[w2y][w2x][:], b, c) {
-                                continue
-                            }
+						if !yw_sees(pivot, wing2) {
+							continue
+						}
+						wing2_pot := board_pot[w2x][w2y][:]
+						// Wing 2 must be {B, C}.
+						if !yw_is_pair(wing2_pot, b, c) {
+							continue
+						}
+						/*
+						// If wing1 can see wing2, this is doing the same thing as find_hidden_sets_in_x
+						// probably not an optimal way of finding such things?
+						wings_see := yw_sees(wing1, wing2)
+						if wings_see {
+							if dbg_log {
+								fmt.println("wing1 sees wing2, continue")
+								fmt.println("pivot:", pivot, "pivot_pot", pivot_pot)
+								fmt.println("wing1:", wing1, "wing1_pot", wing1_pot)
+								fmt.println("wing2:", wing2, "wing2_pot", wing2_pot)
+							}
+						    //continue
+						}
+						// */
 
-                            for ty in 0..<BOARD_SIZE {
-                                for tx in 0..<BOARD_SIZE {
-                                    target := Position{x = tx, y = ty}
+						runes_removed := false
+						for ty in 0..<BOARD_SIZE {
+							for tx in 0..<BOARD_SIZE {
+								if board[tx][ty] != '.' {
+									continue
+								}
+								target := Position{x = tx, y = ty}
 
-                                    if target.x == pivot.x &&
-                                       target.y == pivot.y {
-                                        continue
-                                    }
+								// ignore of the target cell is the pivot cell
+								if target.x == pivot.x &&
+									target.y == pivot.y {
+									continue
+								}
 
-                                    // yw_sees excludes each wing itself.
-                                    if !yw_sees(target, wing1) ||
-                                       !yw_sees(target, wing2) {
-                                        continue
-                                    }
+								// yw_sees excludes each wing itself.
+								if !yw_sees(target, wing1) ||
+									!yw_sees(target, wing2) {
+									continue
+								}    
 
-                                    // Mutate the actual dynamic array so
-                                    // its updated length is retained.
-                                    candidates := &board_pot[ty][tx]
-
-                                    for value, i in candidates^ {
-                                        if value == c {
-                                            ordered_remove(candidates, i)
-											//if dbg_log { fmt.println("potential_pivot: ", x, ",", y) }
-											fmt.println("Y-wing succes!")
-                                			progress_made^ = true
-                                            break
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+								// delete the any values from the set from this cell
+								target_pot := board_pot[tx][ty][:]
+								my_runes: [dynamic]rune
+								append(&my_runes, c)
+								num_del, del_ok := del_potential_vals(tx, ty, my_runes)
+								if num_del > 0 {
+									progress_made^ = true
+									local_progress = true
+									runes_removed = true
+									fmt.println("target_pot[", tx, "][", ty, "]:", target_pot)
+								}
+							}
+						}
+						if dbg_log && runes_removed {
+							fmt.println(c, "removed from cells above ^")
+							fmt.println("pivot:", pivot, "pivot_pot", pivot_pot)
+							fmt.println("wing1:", wing1, "wing1_pot", wing1_pot)
+							fmt.println("wing2:", wing2, "wing2_pot", wing2_pot)
+							//fmt.println("wings_see:", wings_see)
+							fmt.println("Y-wing success!\n")
+						}
+					}
+				}
+			}
+		}
     }
 	return ok
 }
@@ -1149,7 +1193,7 @@ get_mask :: proc(pivot_runes:[dynamic]rune, subset_runes:[dynamic]rune) -> (orde
 	return ordered_mask, ok
 }
 
-find_adjacent_subsets :: proc(pivot:Position, progress_made:^bool, dbg_log:=true) -> (ok:=true) {
+find_adjacent_subsets :: proc(pivot:Position, progress_made:^bool, dbg_log:=false) -> (ok:=true) {
 	pivot_runes := board_pot[pivot.x][pivot.y]
 	//if dbg_log {
 	//	fmt.println("pivot:", pivot)
@@ -1665,9 +1709,10 @@ solve_board :: proc(dbg_log:=true) -> (solved:=false) {
 		if dbg_log { fmt.println("^ find_pot_pair_blocks - progress_made:", progress_made) }
 		ok = find_hidden_strike_in_boxes(&progress_made)
 		if dbg_log { fmt.println("^ find_hidden_strike_in_boxes - progress_made:", progress_made) }
-		print_sudoku_board_pot()//true)
 		ok = find_xyz_wing(&progress_made)
 		if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
+		update_board_pot()
+		print_sudoku_board_pot()//true)
 		ok = find_y_wing(&progress_made)
 		if dbg_log { fmt.println("^ find_y_wing - progress_made:", progress_made) }
 		print_sudoku_board()
