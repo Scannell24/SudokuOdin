@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import "core:strconv"
 import "core:unicode/utf8"
 
 SQ_SIZE : int : 3
@@ -778,10 +777,10 @@ find_hidden_strike_in_cols :: proc(
 	return ok
 }
 
-find_pot_pair_blocks :: proc(progress_ptr:^bool) -> (ok:=true) {
+find_pot_pair_blocks :: proc(progress_ptr:^bool, dbg_log:=false) -> (ok:=true) {
 	//box_ok := find_pot_pair_blocks_in_boxes(progress_ptr) // not valid?
-	row_ok := find_pot_pair_blocks_in_rows(progress_ptr)
-	col_ok := find_pot_pair_blocks_in_cols(progress_ptr)
+	row_ok := find_pot_pair_blocks_in_rows(progress_ptr, dbg_log)
+	col_ok := find_pot_pair_blocks_in_cols(progress_ptr, dbg_log)
 	ok = col_ok || row_ok // || box_ok
 	return ok
 }
@@ -994,7 +993,7 @@ find_pot_pair_blocks_in_rows :: proc(progress_made:^bool, dbg_log:=false) -> (ok
 
 
 // True when two distinct cells share a row, column, or box.
-yw_sees :: proc(a, b: Position) -> bool {
+cells_see_each_other :: proc(a, b: Position) -> bool {
     if a.x == b.x && a.y == b.y {
         return false
     }
@@ -1006,7 +1005,7 @@ yw_sees :: proc(a, b: Position) -> bool {
 }
 
 
-yw_is_pair :: proc(candidates: []rune, a, b: rune) -> bool {
+is_candidate_pair :: proc(candidates: []rune, a, b: rune) -> bool {
     return len(candidates) == 2 &&
            ((candidates[0] == a && candidates[1] == b) ||
             (candidates[0] == b && candidates[1] == a))
@@ -1053,7 +1052,7 @@ find_y_wing :: proc(progress_made:^bool, dbg_log:=true) -> (ok:=true) {
 				}
 
 				// does wing1 share a row, column, or box with pivot?
-				if !yw_sees(pivot, wing1) {
+				if !cells_see_each_other(pivot, wing1) {
 					continue
 				}
 
@@ -1083,18 +1082,18 @@ find_y_wing :: proc(progress_made:^bool, dbg_log:=true) -> (ok:=true) {
 							continue
 						}
 
-						if !yw_sees(pivot, wing2) {
+						if !cells_see_each_other(pivot, wing2) {
 							continue
 						}
 						wing2_pot := board_pot[w2x][w2y][:]
 						// Wing 2 must be {B, C}.
-						if !yw_is_pair(wing2_pot, b, c) {
+						if !is_candidate_pair(wing2_pot, b, c) {
 							continue
 						}
 						/*
 						// If wing1 can see wing2, this is doing the same thing as find_hidden_sets_in_x
 						// probably not an optimal way of finding such things?
-						wings_see := yw_sees(wing1, wing2)
+						wings_see := cells_see_each_other(wing1, wing2)
 						if wings_see {
 							if dbg_log {
 								fmt.println("wing1 sees wing2, continue")
@@ -1120,9 +1119,9 @@ find_y_wing :: proc(progress_made:^bool, dbg_log:=true) -> (ok:=true) {
 									continue
 								}
 
-								// yw_sees excludes each wing itself.
-								if !yw_sees(target, wing1) ||
-									!yw_sees(target, wing2) {
+								// cells_see_each_other excludes each wing itself.
+								if !cells_see_each_other(target, wing1) ||
+									!cells_see_each_other(target, wing2) {
 									continue
 								}    
 
@@ -1154,6 +1153,107 @@ find_y_wing :: proc(progress_made:^bool, dbg_log:=true) -> (ok:=true) {
     }
 	return ok
 }
+
+
+find_w_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
+	Unit_Candidates :: struct {
+		count: int,
+		cells: [2]Position,
+	}
+	// Index units by row, column, then box. A digit with exactly two
+	// candidates in a unit has a strong link between those cells.
+	units: [3 * BOARD_SIZE][BOARD_SIZE]Unit_Candidates
+	wings: [BOARD_SIZE * BOARD_SIZE]Position
+	wing_count := 0
+	for row in 0..<BOARD_SIZE {
+		for col in 0..<BOARD_SIZE {
+			if board[row][col] != '.' {
+				continue
+			}
+			cell := Position{row, col}
+			candidates := board_pot[row][col]
+			if len(candidates) == 2 {
+				wings[wing_count] = cell
+				wing_count += 1
+			}
+			box := (row / SQ_SIZE) * SQ_SIZE + col / SQ_SIZE
+			unit_indices := [3]int{row, BOARD_SIZE + col, 2 * BOARD_SIZE + box}
+			for unit_index in unit_indices {
+				for digit in candidates {
+					entry := &units[unit_index][int(digit - '1')]
+					if entry.count < len(entry.cells) {
+						entry.cells[entry.count] = cell
+					}
+					entry.count += 1
+				}
+			}
+		}
+	}
+
+	for wing1, i in wings[:wing_count] {
+		pair := board_pot[wing1.x][wing1.y]
+		for wing2 in wings[i+1:wing_count] {
+			if cells_see_each_other(wing1, wing2) ||
+				!is_candidate_pair(board_pot[wing2.x][wing2.y][:], pair[0], pair[1]) {
+				continue
+			}
+
+			eliminations: [dynamic]rune
+			defer delete(eliminations)
+			for digit, j in pair {
+				for &unit in units {
+					link := &unit[int(digit - '1')]
+					if link.count != 2 {
+						continue
+					}
+					a, b := link.cells[0], link.cells[1]
+					if (cells_see_each_other(wing1, a) && cells_see_each_other(wing2, b)) ||
+						(cells_see_each_other(wing1, b) && cells_see_each_other(wing2, a)) {
+						// At least one wing must hold the other digit.
+						append(&eliminations, pair[1-j])
+						break
+					}
+				}
+			}
+			if len(eliminations) == 0 {
+				continue
+			}
+
+			removed := false
+			for row in 0..<BOARD_SIZE {
+				for col in 0..<BOARD_SIZE {
+					target := Position{row, col}
+					if board[row][col] != '.' ||
+						!cells_see_each_other(target, wing1) ||
+						!cells_see_each_other(target, wing2) {
+						continue
+					}
+					for digit in eliminations {
+						_, found := slice.linear_search(board_pot[row][col][:], digit)
+						if found {
+							num_del, del_ok := del_potential_vals(row, col, eliminations)
+							if !del_ok {
+								return false
+							}
+							removed = removed || num_del > 0
+							break
+						}
+					}
+				}
+			}
+			if removed {
+				progress_made^ = true
+				if dbg_log {
+					fmt.println("W-Wing:", wing1, wing2, "eliminated", eliminations)
+				}
+				// Let the solve loop refresh candidates before finding another wing.
+				return ok
+			}
+		}
+	}
+	return ok
+}
+
 
 
 find_xyz_wing :: proc(progress_made:^bool, dbg_log:=false) -> (ok:=true) {
@@ -1699,22 +1799,24 @@ solve_board :: proc(dbg_log:=true) -> (solved:=false) {
 		//TODO - create algorithmic complexity rating O(n) vs O(n^2) to determine when to execute
 		//Go through all of our algorithms, trying to fill in cells
 		//print_sudoku_board_pot()//true)
-		ok = check_for_loners(&progress_made)
+		ok = check_for_loners(&progress_made, dbg_log)
 		if dbg_log { fmt.println("^ check_for_loners - progress_made:", progress_made) }
 		ok = find_hidden_pairs(&progress_made)
 		if dbg_log { fmt.println("^ find_hidden_pairs - progress_made:", progress_made) }
 		ok = find_hidden_sets(&progress_made)
 		if dbg_log { fmt.println("^ find_hidden_sets - progress_made:", progress_made) }
-		ok = find_pot_pair_blocks(&progress_made)
+		ok = find_pot_pair_blocks(&progress_made, dbg_log)
 		if dbg_log { fmt.println("^ find_pot_pair_blocks - progress_made:", progress_made) }
-		ok = find_hidden_strike_in_boxes(&progress_made)
+		ok = find_hidden_strike_in_boxes(&progress_made, dbg_log)
 		if dbg_log { fmt.println("^ find_hidden_strike_in_boxes - progress_made:", progress_made) }
-		ok = find_xyz_wing(&progress_made)
+		ok = find_xyz_wing(&progress_made, dbg_log)
 		if dbg_log { fmt.println("^ find_xyz_wing - progress_made:", progress_made) }
+		ok = find_y_wing(&progress_made, dbg_log)
+		if dbg_log { fmt.println("^ find_y_wing - progress_made:", progress_made) }
 		update_board_pot()
 		print_sudoku_board_pot()//true)
-		ok = find_y_wing(&progress_made)
-		if dbg_log { fmt.println("^ find_y_wing - progress_made:", progress_made) }
+		ok = find_w_wing(&progress_made, dbg_log)
+		if dbg_log { fmt.println("^ find_w_wing - progress_made:", progress_made) }
 		print_sudoku_board()
 		print_sudoku_board_pot()//true)
 		
